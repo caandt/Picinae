@@ -2167,7 +2167,9 @@ Section Decoder.
   (* Where w is the width to load from memory (8, 16 or 32) and w'
      is the width to extend it to (32 or 64). *)
   Definition arm_ldrs_imm2il_size_constr (w w' Xn Xt imm912:N) (signed wback postindex wbunknown:bool) :=
-    let offset := if signed then scast 9 64 imm912 else N.shiftl imm912 1 in
+    (* Signed (pre/post-index) offsets are unscaled 9-bit; unsigned offsets are
+       already scaled at decode in load_store_reg_u_imm.  Do not shift here. *)
+    let offset := if signed then scast 9 64 imm912 else imm912 in
     let check := if Xn =? 31 then CheckSPAlignment else Nop in
     let address := if postindex then <{X[Xn]}> else <{X[Xn]+offset#64}> in
     let bytes := N.shiftr w 3 in
@@ -2762,32 +2764,35 @@ Section Decoder.
     let Rt := n.[0,5] in
     let Rn := n.[5,10] in
     let imm12 := n.[10,22] in
+    (* Unsigned-offset form: no writeback, and offset = ZeroExtend(imm12)<<scale
+       with scale = size (the 2-bit size field: 0/1/2/3 for 1/2/4/8-byte accesses).
+       Pre/post-index forms keep their own flags and unscaled 9-bit imm. *)
     match[bits] size, v_, opc with
     | "x1  1  1x" => UDF (* Unallocated. *)
-    | "00  0  00" => ARM_INDEXED ARM_STRB_IMM Rn Rt imm12 size false true true (* STRB (immediate) *)
-    | "00  0  01" => ARM_INDEXED ARM_LDRB_IMM Rn Rt imm12 size false true true (* LDRB (immediate) *)
-    | "00  0  10" => ARM_INDEXED ARM_LDRSB_IMM Rn Rt imm12 64 false true true (* LDRSB (immediate) - 64-bit variant on page C6-685 *)
-    | "00  0  11" => ARM_INDEXED ARM_LDRSB_IMM Rn Rt imm12 32 false true true (* LDRSB (immediate) - 32-bit variant on page C6-685 *)
+    | "00  0  00" => ARM_INDEXED ARM_STRB_IMM Rn Rt (N.shiftl imm12 size) size false false false (* STRB (immediate) *)
+    | "00  0  01" => ARM_INDEXED ARM_LDRB_IMM Rn Rt (N.shiftl imm12 size) size false false false (* LDRB (immediate) *)
+    | "00  0  10" => ARM_INDEXED ARM_LDRSB_IMM Rn Rt (N.shiftl imm12 size) 64 false false false (* LDRSB (immediate) - 64-bit variant on page C6-685 *)
+    | "00  0  11" => ARM_INDEXED ARM_LDRSB_IMM Rn Rt (N.shiftl imm12 size) 32 false false false (* LDRSB (immediate) - 32-bit variant on page C6-685 *)
     | "00  1  00" => UDF (* STR (immediate, SIMD&FP) - 8-bit variant on page C7-1631 *)
     | "00  1  01" => UDF (* LDR (immediate, SIMD&FP) - 8-bit variant on page C7-1358 *)
     | "00  1  10" => UDF (* STR (immediate, SIMD&FP) - 128-bit variant on page C7-1631 *)
     | "00  1  11" => UDF (* LDR (immediate, SIMD&FP) - 128-bit variant on page C7-1358 *)
-    | "01  0  00" => ARM_INDEXED ARM_STRH_IMM Rn Rt imm12 size false true true (* STRH (immediate) *)
-    | "01  0  01" => ARM_INDEXED ARM_LDRH_IMM Rn Rt imm12 size false true true (* LDRH (immediate) *)
-    | "01  0  10" => ARM_INDEXED ARM_LDRSH_IMM Rn Rt imm12 64 false true true (* LDRSH (immediate) - 64-bit variant on page C6-690 *)
-    | "01  0  11" => ARM_INDEXED ARM_LDRSH_IMM Rn Rt imm12 32 false true true (* LDRSH (immediate) - 32-bit variant on page C6-690 *)
+    | "01  0  00" => ARM_INDEXED ARM_STRH_IMM Rn Rt (N.shiftl imm12 size) size false false false (* STRH (immediate) *)
+    | "01  0  01" => ARM_INDEXED ARM_LDRH_IMM Rn Rt (N.shiftl imm12 size) size false false false (* LDRH (immediate) *)
+    | "01  0  10" => ARM_INDEXED ARM_LDRSH_IMM Rn Rt (N.shiftl imm12 size) 64 false false false (* LDRSH (immediate) - 64-bit variant on page C6-690 *)
+    | "01  0  11" => ARM_INDEXED ARM_LDRSH_IMM Rn Rt (N.shiftl imm12 size) 32 false false false (* LDRSH (immediate) - 32-bit variant on page C6-690 *)
     | "01  1  00" => UDF (* STR (immediate, SIMD&FP) - 16-bit variant on page C7-1631 *)
     | "01  1  01" => UDF (* LDR (immediate, SIMD&FP) - 16-bit variant on page C7-1358 *)
     | "1x  0  11" => UDF (* Unallocated. *)
     | "1x  1  1x" => UDF (* Unallocated. *)
-    | "10  0  00" => ARM_INDEXED ARM_STR_IMM Rn Rt imm12 32 false true true (* STR (immediate) - 32-bit variant on page C6-870 *)
-    | "10  0  01" => ARM_INDEXED ARM_LDR_IMM Rn Rt imm12 32 false true true (* LDR (immediate) - 32-bit variant on page C6-670 *)
-    | "10  0  10" => ARM_INDEXED ARM_LDRSW_IMM Rn Rt imm12 size false true true (* LDRSW (immediate) *)
+    | "10  0  00" => ARM_INDEXED ARM_STR_IMM Rn Rt (N.shiftl imm12 size) 32 false false false (* STR (immediate) - 32-bit variant on page C6-870 *)
+    | "10  0  01" => ARM_INDEXED ARM_LDR_IMM Rn Rt (N.shiftl imm12 size) 32 false false false (* LDR (immediate) - 32-bit variant on page C6-670 *)
+    | "10  0  10" => ARM_INDEXED ARM_LDRSW_IMM Rn Rt (N.shiftl imm12 size) size false false false (* LDRSW (immediate) *)
     | "10  1  00" => UDF (* STR (immediate, SIMD&FP) - 32-bit variant on page C7-1631 *)
     | "10  1  01" => UDF (* LDR (immediate, SIMD&FP) - 32-bit variant on page C7-1358 *)
-    | "11  0  00" => ARM_INDEXED ARM_STR_IMM Rn Rt imm12 64 false true true (* STR (immediate) - 64-bit variant on page C6-870 *)
-    | "11  0  01" => ARM_INDEXED ARM_LDR_IMM Rn Rt imm12 64 false true true (* LDR (immediate) - 64-bit variant on page C6-670 *)
-    | "11  0  10" => ARM_LOAD_GEN ARM_PRFM_IMM Rn Rt imm12 size (* PRFM (immediate) *)
+    | "11  0  00" => ARM_INDEXED ARM_STR_IMM Rn Rt (N.shiftl imm12 size) 64 false false false (* STR (immediate) - 64-bit variant on page C6-870 *)
+    | "11  0  01" => ARM_INDEXED ARM_LDR_IMM Rn Rt (N.shiftl imm12 size) 64 false false false (* LDR (immediate) - 64-bit variant on page C6-670 *)
+    | "11  0  10" => ARM_LOAD_GEN ARM_PRFM_IMM Rn Rt (N.shiftl imm12 size) size (* PRFM (immediate) *)
     | "11  1  00" => UDF (* STR (immediate, SIMD&FP) - 64-bit variant on page C7-2115 *)
     | "11  1  01" => UDF (* LDR (immediate, SIMD&FP) - 64-bit variant on page C7-1801 *)
     else UDF end.
@@ -3805,6 +3810,20 @@ Proof.
   intros; unfold scast. apply ofZ_bound. 
 Qed.
 
+(* Unsigned-offset immediate: 12-bit imm12 shifted by the 2-bit size field (at most 3). *)
+Local Lemma uimm_offset_bound:
+  forall enc, N.shiftl (enc.[10,22]) (enc.[30,32]) < 2^64.
+Proof.
+  intros enc.
+  pose proof (xbits_bound enc 10 22) as Himm.
+  pose proof (xbits_bound enc 30 32) as Hsz.
+  change (enc.[30,32] < 4) in Hsz.
+  change (enc.[10,22] < 4096) in Himm.
+  rewrite N.shiftl_mul_pow2.
+  assert (SZ: enc.[30,32] = 0 \/ enc.[30,32] = 1 \/ enc.[30,32] = 2 \/ enc.[30,32] = 3) by lia.
+  destruct SZ as [E|[E|[E|E]]]; rewrite E; cbn; lia.
+Qed.
+
 Lemma seq_pc:
   forall a q,
   hastyp_stmt armc armc_pc q armc ->
@@ -3820,6 +3839,7 @@ Qed.
 Create HintDb isa_semantics.
 Hint Resolve xbits_bound : isa_semantics.
 Hint Resolve scast_bound : isa_semantics.
+Hint Resolve uimm_offset_bound : isa_semantics.
 Hint Resolve TNop : isa_semantics.
 Hint Resolve pfsub_refl : isa_semantics.
 Hint Resolve seq_pc : isa_semantics.
@@ -5219,7 +5239,7 @@ Hint Resolve  hastyp_arm_ldpsw2il : isa_semantics.
 
 Local Lemma hastyp_arm_str_imm2il_size_constr:
   forall size (Xn Xt imm912:N) (signed wback postindex rtunknown:bool)
-  (B1:Xn<2^5)  (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^12) (B5:size=8\/size=16\/size=32\/size=64)
+  (B1:Xn<2^5)  (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^64) (B5:size=8\/size=16\/size=32\/size=64)
   (B6: N.shiftr size 3 * 8 = size),
   hastyp_stmt armc armc_pc (arm_str_imm2il_size_constr size Xn Xt imm912 signed wback postindex rtunknown) armc.
 Proof.
@@ -5231,7 +5251,7 @@ Hint Resolve  hastyp_arm_str_imm2il_size_constr : isa_semantics.
 
 Local Lemma hastyp_arm_str_imm2il_size:
   forall size (Xn Xt imm912:N) (signed wback postindex:bool)
-  (B1:Xn<2^5)  (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^12) (B5:size=8\/size=16\/size=32\/size=64)
+  (B1:Xn<2^5)  (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^64) (B5:size=8\/size=16\/size=32\/size=64)
   (B6: N.shiftr size 3 * 8 = size),
   hastyp_stmt armc armc_pc (arm_str_imm2il_size size Xn Xt imm912 signed wback postindex) armc.
 Proof.
@@ -5256,7 +5276,7 @@ Definition hastyp_arm_strh_imm2il := hastyp_arm_str_imm2il_size 16.
 
 Local Lemma hastyp_arm_ldr_imm2il_size_constr:
   forall size (Xn Xt imm912:N) (signed wback postindex wbunknown:bool)
-  (B1:Xn<2^5)  (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^12) (B5:size=8\/size=16\/size=32\/size=64),
+  (B1:Xn<2^5)  (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^64) (B5:size=8\/size=16\/size=32\/size=64),
   hastyp_stmt armc armc_pc (arm_ldr_imm2il_size_constr size Xn Xt imm912 signed wback postindex wbunknown) armc.
 Proof.
   intros; unfold_stmt. apply hastyp_stmt_weaken with (c1 := arm8typctx). destruct_match.
@@ -5267,7 +5287,7 @@ Hint Resolve  hastyp_arm_ldr_imm2il_size_constr : isa_semantics.
 
 Local Lemma hastyp_arm_ldr_imm2il_size:
   forall size (Xn Xt imm912:N) (signed wback postindex:bool)
-  (B1:Xn<2^5) (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^12) (B5:size=8\/size=16\/size=32\/size=64),
+  (B1:Xn<2^5) (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^64) (B5:size=8\/size=16\/size=32\/size=64),
   hastyp_stmt armc armc_pc (arm_ldr_imm2il_size size Xn Xt imm912 signed wback postindex) armc.
 Proof.
   intros; unfold_stmt. destruct_match.
@@ -5290,7 +5310,7 @@ Definition hastyp_arm_ldrh_imm2il := hastyp_arm_ldr_imm2il_size 16.
 
 Local Lemma hastyp_arm_ldrs_imm2il_size_constr:
   forall size w' (Xn Xt imm912:N) (signed wback postindex wbunknown:bool) 
-  (B1:Xn<2^5) (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^12) (B5:w'=32\/w'=64) (B6:size=8\/size=16\/size=32),
+  (B1:Xn<2^5) (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^64) (B5:w'=32\/w'=64) (B6:size=8\/size=16\/size=32),
   hastyp_stmt armc armc_pc (arm_ldrs_imm2il_size_constr size w' Xn Xt imm912 signed wback postindex wbunknown) armc.
 Proof.
   intros; unfold_stmt. apply hastyp_stmt_weaken with (c1 := arm8typctx). destruct_match.
@@ -5301,7 +5321,7 @@ Hint Resolve  hastyp_arm_ldrs_imm2il_size_constr : isa_semantics.
 
 Local Lemma hastyp_arm_ldrs_imm2il_size:
   forall size w' (Xn Xt imm912:N) (signed wback postindex:bool)
-  (B1:Xn<2^5) (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^12) (B5:w'=32\/w'=64) (B6:size=8\/size=16\/size=32),
+  (B1:Xn<2^5) (B3:Xt<2^5) (B4:if signed then imm912<2^9 else imm912<2^64) (B5:w'=32\/w'=64) (B6:size=8\/size=16\/size=32),
   hastyp_stmt armc armc_pc (arm_ldrs_imm2il_size size w' Xn Xt imm912 signed wback postindex) armc.
 Proof.
   intros; unfold_stmt. destruct_match.
@@ -6577,7 +6597,7 @@ Proof.
   all: apply hastyp_UDF || intros; apply seq_pc.
 
   all: autounfold with isa_semantics; auto with isa_semantics.
-  all: try apply TExn. all: try apply armc_pc_sub. 
+  all: try apply TExn. all: try apply armc_pc_sub.
 Qed.
 
 
